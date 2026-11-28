@@ -152,18 +152,19 @@ class JournalCalendarScreenTest {
 
     @Test
     fun opensOnTheCurrentMonth() {
-        rule.setContent { JournalCalendarScreen(emptyList(), LocalDate.of(2026, 11, 16), {}, {}) }
+        rule.setContent { JournalCalendarScreen(emptyList(), LocalDate.of(2026, 11, 16), {}, {}, journalName = "Our trip") }
         rule.onNodeWithTag(MONTH_TITLE_TAG).assertTextEquals("November")
-        rule.onNodeWithText("OUR YEAR 2026").assertIsDisplayed()
+        // The journal's own name, and the month's year: the calendar is the journal's, not the year's.
+        rule.onNodeWithText("OUR TRIP · 2026").assertIsDisplayed()
         rule.onNodeWithTag(todayTag(LocalDate.of(2026, 11, 16))).assertIsDisplayed()
     }
 
     @Test
     @Config(qualifiers = "fr-rFR-w411dp-h891dp")
     fun aFrenchPhoneShowsTheMonthAndWeekdaysInFrenchWithNoIsoDate() {
-        rule.setContent { JournalCalendarScreen(emptyList(), LocalDate.of(2026, 11, 16), {}, {}) }
+        rule.setContent { JournalCalendarScreen(emptyList(), LocalDate.of(2026, 11, 16), {}, {}, journalName = "Vacances") }
         rule.onNodeWithTag(MONTH_TITLE_TAG).assertTextEquals("Novembre")
-        rule.onNodeWithText("NOTRE ANNÉE 2026").assertIsDisplayed()
+        rule.onNodeWithText("VACANCES · 2026").assertIsDisplayed()
         listOf("lu", "ma", "me", "je", "ve", "sa", "di").forEach { rule.onNodeWithText(it).assertIsDisplayed() }
         rule.onNodeWithText("À REMPLIR").assertIsDisplayed()
         rule.onNodeWithText("auj.", useUnmergedTree = true).assertIsDisplayed()
@@ -192,7 +193,12 @@ class JournalCalendarScreenTest {
         var opened = ""
         rule.setContent {
             JournalCalendarScreen(listOf(clip), jan3, {}, {}, bottom = {
-                HomeActions(onImport = { opened = "import" }, onFilm = { opened = "film" }, onSettings = { opened = "settings" })
+                HomeActions(
+                    onImport = { opened = "import" },
+                    onFilm = { opened = "film" },
+                    onSettings = { opened = "settings" },
+                    onJournals = { opened = "journals" },
+                )
             })
         }
         val root = rule.onRoot().getUnclippedBoundsInRoot()
@@ -204,10 +210,28 @@ class JournalCalendarScreenTest {
 
         rule.onNodeWithText("Import videos").performClick()
         assertEquals("import", opened)
-        rule.onNodeWithText("The film of the year").performClick()
+        rule.onNodeWithText("Make the film").performClick()
         assertEquals("film", opened)
+        rule.onNodeWithTag(JOURNALS_ACTION_TAG).performClick()
+        assertEquals("journals", opened)
         rule.onNodeWithContentDescription("Settings").performClick()
         assertEquals("settings", opened)
+    }
+
+    @Test
+    fun aClosedJournalSaysSoAndStillOffersItsFilm() {
+        var opened = ""
+        rule.setContent {
+            JournalCalendarScreen(listOf(clip), jan3, {}, {}, bottom = {
+                HomeActions(onImport = { opened = "import" }, onFilm = { opened = "film" }, onSettings = {}, closed = true)
+            })
+        }
+        rule.onNodeWithText(
+            "This journal is closed: it sends no reminder. Its days stay readable and its film can still be made.",
+        ).assertIsDisplayed()
+        rule.onAllNodesWithText("Import videos").assertCountEquals(0)
+        rule.onNodeWithTag(FILM_ACTION_TAG).performClick()
+        assertEquals("film", opened)
     }
 
     @Test

@@ -70,6 +70,8 @@ fun notSentTag(date: LocalDate) = "not-sent-$date"
 const val TO_FILL_COUNT_TAG = "to-fill-count"
 const val MONTH_TITLE_TAG = "month-title"
 const val HOME_ACTIONS_TAG = "home-actions"
+const val FILM_ACTION_TAG = "home-film"
+const val JOURNALS_ACTION_TAG = "home-journals"
 
 /** The color a filled day's number is written in, for the tests. */
 val DayNumberColorKey = SemanticsPropertyKey<Color>("DayNumberColor")
@@ -90,6 +92,7 @@ fun JournalCalendarScreen(
     onFill: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
     previewDays: Set<LocalDate> = emptySet(),
+    journalName: String = "",
     top: @Composable ColumnScope.() -> Unit = {},
     bottom: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -100,7 +103,7 @@ fun JournalCalendarScreen(
     Column(modifier = modifier.fillMaxSize()) {
         top()
         Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            MonthHeader(shown, daysToFill(shown, clips, today), onMove = { shown = shown.plusMonths(it) })
+            MonthHeader(journalName, shown, daysToFill(shown, clips, today), onMove = { shown = shown.plusMonths(it) })
             Spacer(Modifier.height(12.dp))
             Weekdays()
             MonthGrid(month, previewDays, joinOrder, onPlay, onFill)
@@ -111,14 +114,18 @@ fun JournalCalendarScreen(
     }
 }
 
-/** The year as a small caps label, the month's name, the previous and next buttons, and the stamp on the right. */
+/**
+ * The journal's name and the month's year as a small caps label, the month's name, the previous and next buttons,
+ * and the stamp on the right. The months run on from one year to the next with no break.
+ */
 @Composable
-private fun MonthHeader(month: YearMonth, toFill: Int, onMove: (Long) -> Unit) {
+private fun MonthHeader(journalName: String, month: YearMonth, toFill: Int, onMove: (Long) -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                stringResource(R.string.calendar_year, month.year).uppercase(locale),
+                (if (journalName.isBlank()) month.year.toString() else stringResource(R.string.calendar_journal, journalName, month.year))
+                    .uppercase(locale),
                 color = Palette.Label,
                 fontFamily = Figtree,
                 fontWeight = FontWeight.SemiBold,
@@ -334,13 +341,30 @@ private fun Legend(joinOrder: Map<String, Int>) {
     }
 }
 
-/** The home's actions, at the bottom of the screen: the import first, then the film of the year and the settings. */
+/**
+ * The home's actions, at the bottom of the screen: the import first (a closed journal says it is closed instead),
+ * then the film, the journals of the phone and the settings.
+ */
 @Composable
-fun HomeActions(onImport: () -> Unit, onFilm: () -> Unit, onSettings: () -> Unit, importEnabled: Boolean = true) {
+fun HomeActions(
+    onImport: () -> Unit,
+    onFilm: () -> Unit,
+    onSettings: () -> Unit,
+    importEnabled: Boolean = true,
+    onJournals: () -> Unit = {},
+    closed: Boolean = false,
+) {
     Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag(HOME_ACTIONS_TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PrimaryButton(text = stringResource(R.string.import_videos), onClick = onImport, enabled = importEnabled, modifier = Modifier.fillMaxWidth())
+        // A closed journal stays readable and its film can be made; nothing more is filled in it.
+        if (closed) {
+            Text(stringResource(R.string.journal_closed_notice), style = MaterialTheme.typography.bodySmall, color = Palette.MutedText)
+        } else {
+            PrimaryButton(text = stringResource(R.string.import_videos), onClick = onImport, enabled = importEnabled, modifier = Modifier.fillMaxWidth())
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton(text = stringResource(R.string.export_open), onClick = onFilm, modifier = Modifier.weight(1f))
+            // The film can be made at any time, from all the days or from dates chosen on its screen.
+            SecondaryButton(text = stringResource(R.string.export_open), onClick = onFilm, modifier = Modifier.weight(1f).testTag(FILM_ACTION_TAG))
+            SecondaryButton(text = stringResource(R.string.journals_open), onClick = onJournals, modifier = Modifier.testTag(JOURNALS_ACTION_TAG))
             SecondaryButton(onClick = onSettings, modifier = Modifier.height(SecondaryButtonHeight)) {
                 Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
             }

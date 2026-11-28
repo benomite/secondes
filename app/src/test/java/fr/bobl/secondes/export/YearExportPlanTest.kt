@@ -6,6 +6,8 @@ import io.github.benomite.secondes.SharedClip
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class YearExportPlanTest {
@@ -66,29 +68,44 @@ class YearExportPlanTest {
         assertEquals(emptyList<PlannedClip>(), planYearFilm(emptyList(), dateOverlay = true))
     }
 
-    @Test
-    fun yearClipsKeepOnlyTheDaysOfTheChosenYear() {
-        val days = listOf(
-            day(LocalDate.of(2025, 12, 31)),
-            day(LocalDate.of(2026, 1, 1)),
-            day(LocalDate.of(2026, 12, 31)),
-            day(LocalDate.of(2027, 1, 1)),
-        )
+    private val acrossYears = listOf(
+        day(LocalDate.of(2025, 12, 31)),
+        day(LocalDate.of(2026, 1, 1)),
+        day(LocalDate.of(2026, 12, 31)),
+        day(LocalDate.of(2027, 1, 1)),
+    )
 
-        assertEquals(
-            listOf(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31)),
-            yearClips(days, 2026).map { it.date },
-        )
-        assertEquals(listOf(LocalDate.of(2025, 12, 31)), yearClips(days, 2025).map { it.date })
+    @Test
+    fun allTheDaysOfTheJournalMakeOneFilmAcrossTheYears() {
+        assertEquals(acrossYears.map { it.date }, spanClips(acrossYears.shuffled(), FilmSpan.All).map { it.date })
     }
 
     @Test
-    fun yearClipsAreInDateOrderWhateverTheJournalOrder() {
+    fun aYearIsOneSpanAndKeepsOnlyItsDays() {
+        assertEquals(
+            listOf(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31)),
+            spanClips(acrossYears, FilmSpan.year(2026)).map { it.date },
+        )
+        assertEquals(listOf(LocalDate.of(2025, 12, 31)), spanClips(acrossYears, FilmSpan.year(2025)).map { it.date })
+        assertTrue(FilmSpan.year(2026).isYear)
+    }
+
+    @Test
+    fun aSpanOfChosenDatesKeepsTheDaysFromItsFirstToItsLastBothIncluded() {
+        val span = FilmSpan.Dates(LocalDate.of(2025, 12, 31), LocalDate.of(2026, 1, 1))
+        assertEquals(listOf(LocalDate.of(2025, 12, 31), LocalDate.of(2026, 1, 1)), spanClips(acrossYears, span).map { it.date })
+        assertFalse(span.isYear)
+        // Given the other way round, the dates are put in order.
+        assertEquals(spanClips(acrossYears, span), spanClips(acrossYears, FilmSpan.Dates(span.to, span.from)))
+    }
+
+    @Test
+    fun spanClipsAreInDateOrderWhateverTheJournalOrder() {
         val days = listOf(day(LocalDate.of(2026, 7, 14)), day(LocalDate.of(2026, 2, 1)), day(LocalDate.of(2026, 5, 3)))
 
         assertEquals(
             listOf(LocalDate.of(2026, 2, 1), LocalDate.of(2026, 5, 3), LocalDate.of(2026, 7, 14)),
-            yearClips(days, 2026).map { it.date },
+            spanClips(days, FilmSpan.year(2026)).map { it.date },
         )
     }
 
@@ -97,36 +114,46 @@ class YearExportPlanTest {
         // Only the 1st, 2nd and 10th are filled: the film goes straight from the 2nd to the 10th.
         val days = listOf(day(LocalDate.of(2026, 1, 10)), day(LocalDate.of(2026, 1, 1)), day(LocalDate.of(2026, 1, 2)))
 
-        val plan = planYearFilm(yearClips(days, 2026), dateOverlay = true, formatter = iso)
+        val plan = planYearFilm(spanClips(days, FilmSpan.All), dateOverlay = true, formatter = iso)
 
         assertEquals(listOf("2026-01-01", "2026-01-02", "2026-01-10"), plan.map { it.label })
     }
 
     @Test
-    fun yearClipsCarryEachDaysVideoAndSecond() {
+    fun spanClipsCarryEachDaysVideoAndSecond() {
         val days = listOf(day(LocalDate.of(2026, 4, 2), uri = "content://video/7", startMs = 4_200))
 
         assertEquals(
             listOf(DatedClip(LocalDate.of(2026, 4, 2), "content://video/7", SecondWindow(4_200, 5_200))),
-            yearClips(days, 2026),
+            spanClips(days, FilmSpan.All),
         )
     }
 
     @Test
-    fun aYearWithoutDaysHasNoClip() {
-        assertEquals(emptyList<DatedClip>(), yearClips(listOf(day(LocalDate.of(2025, 6, 1))), 2026))
+    fun aSpanWithoutDaysHasNoClip() {
+        assertEquals(emptyList<DatedClip>(), spanClips(listOf(day(LocalDate.of(2025, 6, 1))), FilmSpan.year(2026)))
     }
 
     @Test
-    fun theCurrentYearIsOfferedEvenWithoutDays() {
-        assertEquals(listOf(2026), exportYears(emptyList(), 2026))
+    fun allTheDaysAreOfferedFirstEvenWithoutDays() {
+        assertEquals(listOf<FilmSpan>(FilmSpan.All), filmSpans(emptyList()))
     }
 
     @Test
-    fun theYearsOfTheJournalAreOfferedLatestFirst() {
+    fun thenTheYearsOfTheJournalAreOfferedLatestFirst() {
         val days = listOf(day(LocalDate.of(2024, 3, 1)), day(LocalDate.of(2026, 1, 1)), day(LocalDate.of(2024, 8, 9)))
 
-        assertEquals(listOf(2026, 2024), exportYears(days, 2026))
+        assertEquals(listOf(FilmSpan.All, FilmSpan.year(2026), FilmSpan.year(2024)), filmSpans(days))
+    }
+
+    @Test
+    fun theFilmFileIsNamedAfterTheJournalAndTheSpan() {
+        assertEquals("secondes-Our_trip-all.mp4", filmFileName("Our trip", FilmSpan.All))
+        assertEquals("secondes-Our_trip-2026.mp4", filmFileName("Our trip", FilmSpan.year(2026)))
+        assertEquals(
+            "secondes-2026-03-01_2026-04-02.mp4",
+            filmFileName(" ", FilmSpan.Dates(LocalDate.of(2026, 4, 2), LocalDate.of(2026, 3, 1))),
+        )
     }
 
     @Test
@@ -146,13 +173,19 @@ class YearExportPlanTest {
             JournalDay(LocalDate.of(2026, 1, 4), SharedClip("content://d", SecondWindow(0)), "Tom Durand"),
         )
 
-        val stats = yearStats(days, 2026, today = LocalDate.of(2026, 1, 10))
+        val stats = filmStats(days, FilmSpan.year(2026), today = LocalDate.of(2026, 1, 10))
 
         assertEquals(3, stats.seconds)
         assertEquals(listOf(MemberShare("Tom", 1, 2), MemberShare("Léa", 2, 1)), stats.shares)
         assertEquals(7, stats.emptyDays)
-        assertEquals(364, yearStats(days.take(2), 2025, today = LocalDate.of(2026, 3, 1)).emptyDays)
-        assertEquals(0, yearStats(days, 2027, today = LocalDate.of(2026, 1, 10)).emptyDays)
+        // The journal starts on 30 December 2025: the days of 2025 before it are not empty, they were never asked for.
+        assertEquals(1, filmStats(days.take(2), FilmSpan.year(2025), today = LocalDate.of(2026, 3, 1)).emptyDays)
+        assertEquals(0, filmStats(days, FilmSpan.year(2027), today = LocalDate.of(2026, 1, 10)).emptyDays)
+        // All the days run on from the journal's start across the new year: 12 days, 4 of them filled.
+        val all = filmStats(days, FilmSpan.All, today = LocalDate.of(2026, 1, 10))
+        assertEquals(4, all.seconds)
+        assertEquals(8, all.emptyDays)
+        assertEquals(FilmStats(0, emptyList(), 0), filmStats(emptyList(), FilmSpan.All, LocalDate.of(2026, 1, 10)))
     }
 
     @Test

@@ -15,10 +15,19 @@ import java.io.IOException
 /** The folder, in the app's private files, where the films are written; shared through [FILM_PROVIDER_SUFFIX]. */
 fun filmsDir(context: Context): File = File(context.filesDir, "exports")
 
-/** The film of [year], in [filmsDir]. */
-fun filmFile(context: Context, year: Int): File = File(filmsDir(context), filmFileName(year))
+/** The film of [span] of the journal [journalName], in [filmsDir]. */
+fun filmFile(context: Context, journalName: String, span: FilmSpan): File = File(filmsDir(context), filmFileName(journalName, span))
 
-fun filmFileName(year: Int) = "secondes-$year.mp4"
+/** The film's file name: `secondes-<journal>-<span>.mp4`, the span being `all`, a year, or its first and last dates. */
+fun filmFileName(journalName: String, span: FilmSpan): String {
+    val journal = journalName.trim().replace(Regex("""[\\/:*?"<>|\p{Cntrl}\s]+"""), "_").take(40)
+    val dates = when {
+        span is FilmSpan.Dates && span.isYear -> span.first.year.toString()
+        span is FilmSpan.Dates -> "${span.first}_${span.last}"
+        else -> "all"
+    }
+    return if (journal.isEmpty()) "secondes-$dates.mp4" else "secondes-$journal-$dates.mp4"
+}
 
 /** The authority of the app's FileProvider, after its package name, as declared in the manifest. */
 const val FILM_PROVIDER_SUFFIX = ".films"

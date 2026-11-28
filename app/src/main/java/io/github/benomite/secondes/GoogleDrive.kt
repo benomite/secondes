@@ -14,14 +14,12 @@ import java.net.URL
 import java.net.URLEncoder
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
 /** The only Google scope the app asks for: the Drive files it created or the user picked, nothing else of the Drive. */
 const val DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
-
-/** The name of the folder 'Create a journal' makes in the user's Drive. */
-const val JOURNAL_FOLDER_NAME = "secondes"
 
 /** What asking Google for the drive.file access gave. */
 sealed interface DriveAuthorization {
@@ -65,37 +63,65 @@ class GoogleAuthorization(private val activity: Activity) {
 
 /** The journal's folders on Google Drive, through its REST API, with an access token for [DRIVE_FILE_SCOPE]. */
 class DriveFolders(private val baseUrl: String = "https://www.googleapis.com/drive/v3") {
-    /** Creates a folder named [name] at the root of the user's Drive; its id, or an IOException. */
-    fun create(accessToken: String, name: String): String {
-        val body = JSONObject().put("name", name).put("mimeType", FOLDER_MIME_TYPE).toString()
-        val connection = open("files?fields=id", accessToken)
-        try {
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.outputStream.use { it.write(body.toByteArray()) }
+    /**
+     * Creates a folder named [name] in the folder [parentId] the user chose in their Drive, or at its root when null;
+     * its id, or an IOException.
+     */
+    fun create(accessToken: String, name: String, parentId: String? = null): String {
+        val body = JSONObject().put("name", name).put("mimeType", FOLDER_MIME_TYPE)
+        parentId?.let { body.put("parents", JSONArray().put(it)) }
+        val answer = send("POST", "files?fields=id&supportsAllDrives=true", accessToken, body, "the folder creation")
+        return createdFolderIdOf(answer) ?: throw IOException("Drive answered no folder id")
+    }
+
+    /** Renames the folder [folderId] to [name], for every member who shares it; an IOException when Drive refused. */
+    fun rename(accessToken: String, folderId: String, name: String) {
+        // HttpURLConnection cannot send PATCH itself: Drive takes the method from the override header.
+        send(
+            "POST", "files/${URLEncoder.encode(folderId, "UTF-8")}?fields=id&supportsAllDrives=true", accessToken,
+            JSONObject().put("name", name), "the folder renaming", methodOverride = "PATCH",
+        )
+    }
+
+    /** Whether the folder [folderId] can still be opened; [FolderAccess.UNKNOWN] when Drive cannot be asked. */
+    fun access(accessToken: String, folderId: String): FolderAccess = state(accessToken, folderId).access
+
+    /** Whether the folder [folderId] can still be opened, and its name; [FolderAccess.UNKNOWN] when Drive cannot be asked. */
+    fun state(accessToken: String, folderId: String): FolderState {
+        val connection = try {
+            open("files/${URLEncoder.encode(folderId, "UTF-8")}?fields=id,name,trashed&supportsAllDrives=true", accessToken)
+        } catch (e: IOException) {
+            return FolderState(FolderAccess.UNKNOWN)
+        }
+        return try {
             val code = connection.responseCode
-            if (code !in 200..299) throw IOException("Drive answered HTTP $code to the folder creation")
-            val answer = connection.inputStream.bufferedReader().use { it.readText() }
-            return createdFolderIdOf(answer) ?: throw IOException("Drive answered no folder id")
+            val answer = if (code in 200..299) connection.inputStream.bufferedReader().use { it.readText() } else null
+            folderStateOf(code, answer)
+        } catch (e: IOException) {
+            FolderState(FolderAccess.UNKNOWN)
         } finally {
             connection.disconnect()
         }
     }
 
-    /** Whether the folder [folderId] can still be opened; [FolderAccess.UNKNOWN] when Drive cannot be asked. */
-    fun access(accessToken: String, folderId: String): FolderAccess {
-        val connection = try {
-            open("files/${URLEncoder.encode(folderId, "UTF-8")}?fields=id,trashed&supportsAllDrives=true", accessToken)
-        } catch (e: IOException) {
-            return FolderAccess.UNKNOWN
-        }
-        return try {
+    private fun send(
+        method: String,
+        path: String,
+        accessToken: String,
+        body: JSONObject,
+        what: String,
+        methodOverride: String? = null,
+    ): String {
+        val connection = open(path, accessToken)
+        try {
+            connection.requestMethod = method
+            methodOverride?.let { connection.setRequestProperty("X-HTTP-Method-Override", it) }
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = connection.responseCode
-            val answer = if (code in 200..299) connection.inputStream.bufferedReader().use { it.readText() } else null
-            folderAccessOf(code, answer)
-        } catch (e: IOException) {
-            FolderAccess.UNKNOWN
+            if (code !in 200..299) throw IOException("Drive answered HTTP $code to $what")
+            return connection.inputStream.bufferedReader().use { it.readText() }
         } finally {
             connection.disconnect()
         }
@@ -140,4 +166,16 @@ fun folderAccessOf(httpCode: Int, answer: String?): FolderAccess = when {
     } catch (e: JSONException) {
         FolderAccess.UNKNOWN
     }
+}
+
+/** What Drive's answer to reading the folder says of it: [folderAccessOf], and its name when the folder opens. */
+fun folderStateOf(httpCode: Int, answer: String?): FolderState {
+    val access = folderAccessOf(httpCode, answer)
+    if (access != FolderAccess.OPEN || answer == null) return FolderState(access)
+    val name = try {
+        JSONObject(answer).optString("name").takeIf { it.isNotBlank() }
+    } catch (e: JSONException) {
+        null
+    }
+    return FolderState(access, name)
 }

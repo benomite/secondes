@@ -87,6 +87,22 @@ class BehindReminderCheckTest {
     }
 
     @Test
+    fun overSeveralOpenJournalsTheOneFurthestBehindIsAnnouncedOnce() {
+        val store = MemoryStore()
+        // Started Jan 1 (10 missed) and started Dec 20 2025 (22 missed); one cannot be read.
+        val furthest = FilledDaysSource { setOf(LocalDate.of(2025, 12, 20)) }
+        assertEquals(22, runBehindReminderCheck(store, listOf(journal, furthest, noJournal), today, now) { posted += it; true })
+        assertEquals(listOf(22), posted)
+        assertEquals(now, store.lastSent)
+    }
+
+    @Test
+    fun noOpenJournalSendsNothing() {
+        assertNull(runBehindReminderCheck(MemoryStore(), emptyList(), today, now) { posted += it; true })
+        assertEquals(emptyList<Int>(), posted)
+    }
+
+    @Test
     fun turnedOffSendsNothing() {
         assertNull(check(MemoryStore(settings = ReminderSettings(enabled = false))))
         assertEquals(emptyList<Int>(), posted)

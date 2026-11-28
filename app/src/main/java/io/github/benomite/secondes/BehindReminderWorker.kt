@@ -24,9 +24,9 @@ import java.util.concurrent.TimeUnit
 /** Once a day, posts the "falling behind" notification when [runBehindReminderCheck] says it is due. */
 class BehindReminderWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result = try {
-        // The journal kept on this phone: every member's days, as last brought from the Drive folder.
-        val journal = StoredJournalDays.of(applicationContext)
-        runBehindReminderCheck(ReminderPrefs.of(applicationContext), journal, LocalDate.now(), Instant.now()) {
+        // The open journals kept on this phone: every member's days, as last brought from each Drive folder.
+        val journals = StoredJournalDays.openJournals(applicationContext)
+        runBehindReminderCheck(ReminderPrefs.of(applicationContext), journals, LocalDate.now(), Instant.now()) {
             postBehindReminder(applicationContext, it)
         }
         Result.success()

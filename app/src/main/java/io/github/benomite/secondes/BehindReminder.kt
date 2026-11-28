@@ -45,10 +45,25 @@ fun runBehindReminderCheck(
     today: LocalDate,
     now: Instant,
     notify: (emptyDays: Int) -> Boolean,
+): Int? = runBehindReminderCheck(store, listOf(source), today, now, notify)
+
+/**
+ * The daily check over the open journals of the phone, [sources] (a closed journal is not among them): the journal
+ * furthest behind is announced, at most once a week for them all. No open journal, or none that can be read and is
+ * far enough behind, sends nothing.
+ */
+fun runBehindReminderCheck(
+    store: ReminderStore,
+    sources: List<FilledDaysSource>,
+    today: LocalDate,
+    now: Instant,
+    notify: (emptyDays: Int) -> Boolean,
 ): Int? {
     val settings = store.settings() ?: return null
-    val filled = source.filledDays() ?: return null
-    val empty = behindReminderDue(settings, filled, today, store.lastSentAt(), now) ?: return null
+    val lastSentAt = store.lastSentAt()
+    val empty = sources.mapNotNull { source ->
+        source.filledDays()?.let { behindReminderDue(settings, it, today, lastSentAt, now) }
+    }.maxOrNull() ?: return null
     if (!notify(empty)) return null
     store.recordSent(now)
     return empty

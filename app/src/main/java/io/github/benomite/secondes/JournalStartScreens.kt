@@ -12,6 +12,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,11 +33,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -100,7 +107,7 @@ fun WelcomeScreen(
     }
 }
 
-/** The two choices, create a journal or join one; both replace any journal stored on the phone. */
+/** The two choices, create a journal or join one; the journals already on the phone stay. */
 @Composable
 private fun JournalChoices(busy: Boolean, onCreate: () -> Unit, onJoin: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -162,9 +169,16 @@ fun ShareJournalScreen(journal: StoredJournal, onOpenDrive: () -> Unit, onOpenJo
     }
 }
 
-/** The stored journal's folder can no longer be opened: said plainly, with the two ways to another journal. */
+/** A journal's folder can no longer be opened: said plainly, with the ways to another journal. */
 @Composable
-fun AccessLostScreen(journal: StoredJournal, busy: Boolean, @StringRes message: Int?, onJoin: () -> Unit, onCreate: () -> Unit) {
+fun AccessLostScreen(
+    journal: StoredJournal,
+    busy: Boolean,
+    @StringRes message: Int?,
+    onJoin: () -> Unit,
+    onCreate: () -> Unit,
+    onJournals: () -> Unit = {},
+) {
     Column(
         modifier = Modifier.fillMaxSize().background(Palette.Paper).windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -173,7 +187,178 @@ fun AccessLostScreen(journal: StoredJournal, busy: Boolean, @StringRes message: 
         Text(stringResource(R.string.access_lost_text, journal.name), color = Palette.Ink)
         Spacer(Modifier.height(8.dp))
         JournalChoices(busy = busy, onCreate = onCreate, onJoin = onJoin)
+        SecondaryButton(text = stringResource(R.string.access_lost_journals), onClick = onJournals, modifier = Modifier.fillMaxWidth())
         message?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+const val CREATE_NAME_TAG = "create-name"
+const val CREATE_PLACE_TAG = "create-place"
+const val CREATE_BUTTON_TAG = "create-button"
+
+/**
+ * A new journal: the user types its [name] and chooses where its folder is made in their Drive, [placeName] (the
+ * root of My Drive while none is chosen); the folder carries that name. Back leaves for the journals.
+ */
+@Composable
+fun CreateJournalScreen(
+    name: String,
+    onNameChange: (String) -> Unit,
+    placeName: String?,
+    busy: Boolean,
+    @StringRes message: Int?,
+    onChoosePlace: () -> Unit,
+    onCreate: () -> Unit,
+    onBack: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    Column(
+        modifier = Modifier.fillMaxSize().background(Palette.Paper).windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(stringResource(R.string.create_title), style = MaterialTheme.typography.headlineSmall, color = Palette.Ink)
+        OutlinedTextField(
+            value = name,
+            onValueChange = onNameChange,
+            label = { Text(stringResource(R.string.create_name)) },
+            isError = name.isBlank(),
+            supportingText = { if (name.isBlank()) Text(stringResource(R.string.create_name_missing)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag(CREATE_NAME_TAG),
+        )
+        Text(
+            stringResource(R.string.create_place, placeName ?: stringResource(R.string.create_place_root)),
+            color = Palette.Ink,
+            modifier = Modifier.testTag(CREATE_PLACE_TAG),
+        )
+        Text(stringResource(R.string.create_place_hint), style = MaterialTheme.typography.bodySmall, color = Palette.Ink)
+        SecondaryButton(text = stringResource(R.string.create_choose_place), onClick = onChoosePlace, enabled = !busy, modifier = Modifier.fillMaxWidth())
+        PrimaryButton(
+            text = stringResource(R.string.create_button),
+            onClick = onCreate,
+            enabled = !busy && name.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().testTag(CREATE_BUTTON_TAG),
+        )
+        SecondaryButton(text = stringResource(R.string.back), onClick = onBack, modifier = Modifier.fillMaxWidth())
+        message?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+fun journalRowTag(folderId: String) = "journal-$folderId"
+fun journalRenameTag(folderId: String) = "journal-rename-$folderId"
+fun journalCloseTag(folderId: String) = "journal-close-$folderId"
+fun journalRemoveTag(folderId: String) = "journal-remove-$folderId"
+const val RENAME_FIELD_TAG = "rename-field"
+const val CONFIRM_TAG = "dialog-confirm"
+
+/**
+ * The journals of the phone, [shown] marked: tapping one opens it, with its own days and members; each can be
+ * renamed (its Drive folder too), closed or reopened, and removed from the phone only. Under them, start a new
+ * journal or join one: the others stay.
+ */
+@Composable
+fun JournalListScreen(
+    journals: List<StoredJournal>,
+    shown: String?,
+    busy: Boolean,
+    @StringRes message: Int?,
+    onOpen: (StoredJournal) -> Unit,
+    onRename: (StoredJournal, String) -> Unit,
+    onSetClosed: (StoredJournal, Boolean) -> Unit,
+    onRemove: (StoredJournal) -> Unit,
+    onCreate: () -> Unit,
+    onJoin: () -> Unit,
+    onBack: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    var renaming by remember { mutableStateOf<StoredJournal?>(null) }
+    var removing by remember { mutableStateOf<StoredJournal?>(null) }
+    Column(
+        modifier = Modifier.fillMaxSize().background(Palette.Paper).windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(stringResource(R.string.journals_title), style = MaterialTheme.typography.headlineSmall, color = Palette.Ink)
+        journals.forEach { journal ->
+            Column(
+                modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) { onOpen(journal) }.testTag(journalRowTag(journal.folderId)).padding(vertical = 8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(journal.name, fontFamily = YoungSerif, fontSize = 22.sp, color = Palette.Ink, modifier = Modifier.weight(1f))
+                    val marks = listOfNotNull(
+                        stringResource(R.string.journals_closed).takeIf { journal.closed },
+                        stringResource(R.string.journals_shown).takeIf { journal.folderId == shown },
+                    )
+                    if (marks.isNotEmpty()) Text(marks.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Palette.Ink)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { renaming = journal }, enabled = !busy, modifier = Modifier.testTag(journalRenameTag(journal.folderId))) {
+                        Text(stringResource(R.string.journals_rename))
+                    }
+                    TextButton(
+                        onClick = { onSetClosed(journal, !journal.closed) },
+                        enabled = !busy,
+                        modifier = Modifier.testTag(journalCloseTag(journal.folderId)),
+                    ) { Text(stringResource(if (journal.closed) R.string.journals_reopen else R.string.journals_close)) }
+                    TextButton(onClick = { removing = journal }, enabled = !busy, modifier = Modifier.testTag(journalRemoveTag(journal.folderId))) {
+                        Text(stringResource(R.string.journals_remove))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        PrimaryButton(text = stringResource(R.string.journals_new), onClick = onCreate, enabled = !busy, modifier = Modifier.fillMaxWidth())
+        SecondaryButton(text = stringResource(R.string.journals_join), onClick = onJoin, enabled = !busy, modifier = Modifier.fillMaxWidth())
+        message?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+        SecondaryButton(text = stringResource(R.string.back), onClick = onBack, modifier = Modifier.fillMaxWidth())
+    }
+
+    renaming?.let { journal ->
+        var name by remember(journal.folderId) { mutableStateOf(journal.name) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text(stringResource(R.string.rename_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        isError = name.isBlank(),
+                        modifier = Modifier.testTag(RENAME_FIELD_TAG),
+                    )
+                    Text(stringResource(R.string.rename_hint), style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        renaming = null
+                        onRename(journal, name.trim())
+                    },
+                    enabled = name.isNotBlank() && name.trim() != journal.name,
+                    modifier = Modifier.testTag(CONFIRM_TAG),
+                ) { Text(stringResource(R.string.journals_rename)) }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
+    removing?.let { journal ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text(stringResource(R.string.remove_title, journal.name)) },
+            text = { Text(stringResource(R.string.remove_text)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        removing = null
+                        onRemove(journal)
+                    },
+                    modifier = Modifier.testTag(CONFIRM_TAG),
+                ) { Text(stringResource(R.string.journals_remove)) }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 }
 
