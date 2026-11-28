@@ -314,7 +314,7 @@ private fun SecondStrip(durationMs: Long, window: SecondWindow, frames: List<Ima
 
 /** The vertical frame of the film, with [video] whole inside it and bars around it (see [fitInVerticalFrame]). */
 @Composable
-private fun VerticalFrame(video: VideoInfo, modifier: Modifier, content: @Composable () -> Unit) {
+internal fun VerticalFrame(video: VideoInfo, modifier: Modifier, content: @Composable () -> Unit) {
     val fit = fitInVerticalFrame(video.width, video.height)
     Box(
         modifier = modifier

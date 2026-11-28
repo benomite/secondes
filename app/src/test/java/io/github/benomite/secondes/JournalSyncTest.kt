@@ -223,6 +223,38 @@ class JournalSyncTest {
     }
 
     @Test
+    fun aDayIsNotSentUntilTheJournalHasStoredItAndAFailedSendWritesNothing() = runBlocking {
+        server.online = false
+        assertTrue(alice.fill(day, clipA, "Alice"))
+
+        assertFalse(alice.pushPending())
+        assertFalse(alice.pushPending())
+
+        assertTrue(alice.days.value.getValue(day).pending)
+        assertTrue(server.writes.isEmpty())
+    }
+
+    @Test
+    fun aDaySentFromHereKeepsTheVideoItWasCutFromAcrossAPull() = runBlocking {
+        val cut = SharedClip("file:/seconds/2026-03-04%20Alice.mp4", SecondWindow(0, 1_000))
+        // The journal stores the second as a file of its own, and says which video it was cut from.
+        val cutting = object : RemoteJournal by server {
+            override fun pushDay(day: JournalDay): JournalDay {
+                server.pushDay(day.copy(clip = cut))
+                return day.copy(clip = cut, source = day.clip)
+            }
+        }
+        val phone = JournalSync(localA, cutting, Dispatchers.Unconfined)
+        phone.fill(day, clipA, "Alice")
+        assertTrue(phone.pushPending())
+
+        assertTrue(phone.pull())
+
+        assertEquals(JournalDay(day, cut, "Alice", pending = false, source = clipA), phone.days.value[day])
+        assertEquals(JournalDay(day, cut, "Alice", pending = false, source = clipA), localA.saved[day])
+    }
+
+    @Test
     fun theDaysSavedOnThePhoneAreThereWhenTheAppOpensAgain() {
         alice.fill(day, clipA, "Alice")
 

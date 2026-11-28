@@ -3,6 +3,7 @@ package io.github.benomite.secondes
 import java.io.File
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -28,6 +29,32 @@ class JournalJsonTest {
     fun aDayReadsBackAsItWasWritten() {
         assertEquals(day, decodeDay(encodeDay(day, withPending = true)))
         assertEquals(day.copy(pending = false), decodeDay(encodeDay(day)))
+    }
+
+    @Test
+    fun theVideoADayWasCutFromIsKeptOnThePhoneOnly() {
+        val sent = day.copy(
+            clip = SharedClip("file:/data/seconds/2026-03-04%20Alice.mp4", SecondWindow(0, 1_000)),
+            pending = false,
+            source = day.clip,
+        )
+
+        assertEquals(sent, decodeDay(encodeDay(sent, withPending = true)))
+        assertFalse(encodeDay(sent).has("source"))
+    }
+
+    @Test
+    fun aDayOfTheFolderPointsToItsClipFile() {
+        val shared = FolderDay(day.date, "Alice", "2026-03-04 Alice.mp4", "file-7", SecondWindow(0, 1_000))
+
+        val json = encodeFolderDay(shared)
+
+        assertEquals(shared, decodeFolderDay(json))
+        assertEquals("2026-03-04 Alice.mp4", json.getJSONObject("clip").getString("file"))
+        assertFalse(json.getJSONObject("clip").has("videoUri"))
+        // A day written before the seconds were sent points to no clip file: it is read as a day of the journal.
+        assertNull(decodeFolderDay(encodeDay(day)))
+        assertNull(decodeFolderDay(encodeFolderDay(shared).apply { getJSONObject("clip").remove("endMs") }))
     }
 
     @Test
