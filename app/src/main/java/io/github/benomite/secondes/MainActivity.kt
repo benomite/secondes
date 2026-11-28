@@ -53,6 +53,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import fr.bobl.secondes.export.ExportRoute
+import fr.bobl.secondes.export.isReadable
+import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
@@ -66,6 +68,9 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private var showSettings by mutableStateOf(false)
     private var showExport by mutableStateOf(false)
+
+    // The day whose second plays, with what its clip on this phone is; null while none does.
+    private var watching by mutableStateOf<Pair<JournalDay, VideoInfo>?>(null)
 
     /**
      * The journal open on the screen: its days, kept on the phone first, sent to its own Drive folder and brought from
@@ -90,7 +95,17 @@ class MainActivity : ComponentActivity() {
     private fun openJournal(folderId: String): OpenJournal = open?.takeIf { it.folderId == folderId }
         ?: OpenJournal(
             folderId,
-            JournalSync(FileLocalJournal(journalDaysFile(filesDir, folderId)), DriveRemoteJournal(folderId = { folderId }, token = ::driveToken)),
+            JournalSync(
+                FileLocalJournal(journalDaysFile(filesDir, folderId)),
+                DriveRemoteJournal(
+                    folderId = { folderId },
+                    token = ::driveToken,
+                    // Each day's second goes with it, cut here into a file of its own, and comes back as that file.
+                    // Each journal keeps its seconds apart: two journals may hold a day of the same date and member.
+                    secondsDir = File(secondsDir(this), folderId),
+                    cutter = TransformerSecondCutter(applicationContext),
+                ),
+            ),
         ).also { open = it }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -174,7 +189,7 @@ class MainActivity : ComponentActivity() {
                     val pickOne = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
                         val date = dayToFill
                         dayToFill = null
-                        // The day's video is read again by the film, long after this app has closed.
+                        // The day's video is read again to cut its second, when the day is sent, maybe after the app closed.
                         uri?.let(::keepReadAccess)
                         if (date != null && uri != null) pickSecond(date, uri.toString())
                     }
@@ -193,7 +208,26 @@ class MainActivity : ComponentActivity() {
                         pickOne.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                     }
 
+                    // A day of this member's whose video is still on this phone reopens it, on its second, to choose
+                    // another one. Any other day plays its second, from its clip kept on this phone, whoever filled it.
+                    // A day whose clip cannot be read here (filled on another phone before the seconds were sent to
+                    // the folder) is replaced by a video picked here.
+                    fun openDay(day: JournalDay) {
+                        val own = day.author == MemberPrefs.of(this@MainActivity).name()
+                        scope.launch {
+                            val source = (day.source ?: day.clip).takeIf { own }
+                            if (source != null && withContext(Dispatchers.IO) { isReadable(this@MainActivity, source.videoUri) }) {
+                                pickSecond(day.date, source.videoUri)
+                            } else {
+                                val video = withContext(Dispatchers.IO) { readVideoInfo(this@MainActivity, Uri.parse(day.clip.videoUri)) }
+                                if (video != null) watching = day to video else fillDay(day.date)
+                            }
+                        }
+                    }
+
                     val picking = days.picking
+                    // Only a day of this journal plays here: one left playing in another journal does not show.
+                    val watched = watching?.takeIf { (day, _) -> journalDays[day.date] == day }
                     val importing = days.importing
                     if (showExport) {
                         // The film of this journal, at any time, a closed one's too.
@@ -246,6 +280,22 @@ class MainActivity : ComponentActivity() {
                             player = { window, playing, modifier -> LoopingSecondPlayer(picking.videoUri, window, playing, modifier) },
                             modifier = safeArea,
                         )
+                    } else if (watched != null) {
+                        val (day, video) = watched
+                        BackHandler { watching = null }
+                        DaySecondScreen(
+                            date = day.date,
+                            author = day.author,
+                            video = video,
+                            // Another video for the day: the video chooser opens on it, as for an empty day.
+                            onOtherVideo = {
+                                watching = null
+                                fillDay(day.date)
+                            },
+                            onBack = { watching = null },
+                            player = { modifier -> LoopingSecondPlayer(day.clip.videoUri, day.clip.window, true, modifier) },
+                            modifier = safeArea,
+                        )
                     } else {
                         if (importing != null) BackHandler { days.cancelImport() }
                         // The journal's days, this member's and the others', each in its author's color; during an
@@ -259,13 +309,7 @@ class MainActivity : ComponentActivity() {
                             onPlay = { clip ->
                                 if (importing == null && !stored.closed) {
                                     val day = journalDays[clip.date]
-                                    if (day != null && day.author == MemberPrefs.of(this@MainActivity).name()) {
-                                        // A day of this member's reopens its video, on its second, to choose another one.
-                                        pickSecond(clip.date, day.clip.videoUri)
-                                    } else {
-                                        // A day filled by another member is replaced by a video picked here.
-                                        fillDay(clip.date)
-                                    }
+                                    if (day != null) openDay(day) else fillDay(clip.date)
                                 }
                             },
                             // An empty day takes the single video picked for it, as the user's explicit choice.
@@ -600,6 +644,7 @@ class MainActivity : ComponentActivity() {
         if (intent.action == ACTION_OPEN_CALENDAR) {
             showSettings = false
             showExport = false
+            watching = null
             shownJournal()?.days?.cancel()
         }
     }

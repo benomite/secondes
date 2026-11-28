@@ -187,7 +187,8 @@ fun ExportRoute(
             notice = null
             scope.launch {
                 state = try {
-                    // A day filled on another phone points to a video this phone cannot open: it is left out, and said so.
+                    // Every member's day plays from its second, brought from the family's folder onto this phone. A day
+                    // this phone cannot open (written before the seconds were sent to the folder) is left out, and said so.
                     val (readable, unreadable) = withContext(Dispatchers.IO) {
                         splitReadable(clips) { isReadable(context, it) }
                     }

@@ -62,6 +62,7 @@
     <string name="second_short_video">This video is shorter than one second: the day will last %1$s.</string>
     <string name="second_cancel">Choose another video</string>
     <string name="second_confirm">Use this second</string>
+    <string name="day_second_title">The day\'s second</string>
     <string name="calendar_journal">%1$s · %2$d</string>
     <string name="calendar_previous_month">Previous month</string>
     <string name="calendar_next_month">Next month</string>
