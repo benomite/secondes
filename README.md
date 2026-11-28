@@ -52,11 +52,11 @@ The fields:
 
 To read the journal by hand, without the app:
 
-1. Open the folder in Google Drive (or download it, *Download* gives a zip).
-2. Open the `.json` of the day with any text editor, for the date, the member and the chosen second.
+1. Open the folder in Google Drive.
+2. Open a day's `.json` with any text editor: the date and the member are in `date` and `author`.
 3. To see the second, find the video in the author's Google Photos by its date, and go to the second at `startMs`.
 
-The clip change (epic #71) makes the app also write, next to each JSON file, a one-second `<date> <name>.mp4` clip with the same base name. The app does not write this file yet: until it does, the folder holds only the JSON files, and step 3 is the way to see the second.
+The clip change (epic #71) will make the app also write, next to each JSON file, a one-second clip `<date> <name>.mp4` with the same base name, so the folder holds one clip and one JSON file per member per day. The app does not write these clips yet: until it does, the folder holds only the JSON files, and step 3 is the way to see the second. Once the clips are there, open the `.mp4` from Drive (in the browser or the Drive app) to see the second.
 
 When two members filled the same day, the app shows the JSON file modified last.
 
