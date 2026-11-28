@@ -172,6 +172,8 @@ class MainActivity : ComponentActivity() {
 
                     // Opens the second picker on a day once the video is read; a photo or an unreadable video opens nothing and says so.
                     fun pickSecond(date: LocalDate, videoUri: String) {
+                        // A closed journal takes no more days.
+                        if (stored.closed) return
                         scope.launch {
                             val uri = Uri.parse(videoUri)
                             val notAVideo = withContext(Dispatchers.IO) { isNotAVideo(mimeTypeOf(this@MainActivity, uri)) }
@@ -199,6 +201,7 @@ class MainActivity : ComponentActivity() {
 
                     // Picks a video for a day, empty or filled by anyone; a member with no name yet types it first.
                     fun fillDay(date: LocalDate) {
+                        if (stored.closed) return
                         if (MemberPrefs.of(this@MainActivity).name() == null) {
                             showSettings = true
                             return
@@ -211,16 +214,24 @@ class MainActivity : ComponentActivity() {
                     // A day of this member's whose video is still on this phone reopens it, on its second, to choose
                     // another one. Any other day plays its second, from its clip kept on this phone, whoever filled it.
                     // A day whose clip cannot be read here (filled on another phone before the seconds were sent to
-                    // the folder) is replaced by a video picked here.
-                    fun openDay(day: JournalDay) {
+                    // the folder) is replaced by a video picked here. In a closed journal, every readable day plays
+                    // and nothing picks a video (see [dayTap]).
+                    fun openDay(day: JournalDay, closed: Boolean) {
                         val own = day.author == MemberPrefs.of(this@MainActivity).name()
                         scope.launch {
-                            val source = (day.source ?: day.clip).takeIf { own }
-                            if (source != null && withContext(Dispatchers.IO) { isReadable(this@MainActivity, source.videoUri) }) {
-                                pickSecond(day.date, source.videoUri)
+                            val source = (day.source ?: day.clip).takeIf { own && !closed }
+                            val ownReadable = source != null &&
+                                withContext(Dispatchers.IO) { isReadable(this@MainActivity, source.videoUri) }
+                            val video = if (ownReadable) {
+                                null
                             } else {
-                                val video = withContext(Dispatchers.IO) { readVideoInfo(this@MainActivity, Uri.parse(day.clip.videoUri)) }
-                                if (video != null) watching = day to video else fillDay(day.date)
+                                withContext(Dispatchers.IO) { readVideoInfo(this@MainActivity, Uri.parse(day.clip.videoUri)) }
+                            }
+                            when (dayTap(filled = true, closed, importing = false, ownReadable, video != null)) {
+                                DayTap.RESELECT -> pickSecond(day.date, source!!.videoUri)
+                                DayTap.WATCH -> watching = day to video!!
+                                DayTap.FILL -> fillDay(day.date)
+                                DayTap.NOTHING -> message = R.string.video_unreadable
                             }
                         }
                     }
@@ -287,10 +298,15 @@ class MainActivity : ComponentActivity() {
                             date = day.date,
                             author = day.author,
                             video = video,
-                            // Another video for the day: the video chooser opens on it, as for an empty day.
-                            onOtherVideo = {
-                                watching = null
-                                fillDay(day.date)
+                            // Another video for the day: the video chooser opens on it, as for an empty day; not in a
+                            // closed journal, whose days are only read.
+                            onOtherVideo = if (stored.closed) {
+                                null
+                            } else {
+                                {
+                                    watching = null
+                                    fillDay(day.date)
+                                }
                             },
                             onBack = { watching = null },
                             player = { modifier -> LoopingSecondPlayer(day.clip.videoUri, day.clip.window, true, modifier) },
@@ -304,16 +320,20 @@ class MainActivity : ComponentActivity() {
                             clips = days.clips(journalDays.values, MemberPrefs.of(this@MainActivity).name().orEmpty()),
                             today = today,
                             journalName = stored.name,
-                            // Not during an import preview: the days are being chosen there; nor in a closed journal,
-                            // which stays readable but takes no more days.
+                            // Not during an import preview: the days are being chosen there. A closed journal stays
+                            // readable: its filled days play, but it takes no more days.
                             onPlay = { clip ->
-                                if (importing == null && !stored.closed) {
-                                    val day = journalDays[clip.date]
-                                    if (day != null) openDay(day) else fillDay(clip.date)
+                                val day = journalDays[clip.date]
+                                if (importing == null) {
+                                    if (day != null) {
+                                        openDay(day, stored.closed)
+                                    } else if (!stored.closed) {
+                                        fillDay(clip.date)
+                                    }
                                 }
                             },
                             // An empty day takes the single video picked for it, as the user's explicit choice.
-                            onFill = { if (importing == null && !stored.closed) fillDay(it) },
+                            onFill = { if (dayTap(false, stored.closed, importing != null, false, false) == DayTap.FILL) fillDay(it) },
                             previewDays = importing?.byDay?.keys.orEmpty(),
                             modifier = safeArea.padding(horizontal = 16.dp),
                             top = {

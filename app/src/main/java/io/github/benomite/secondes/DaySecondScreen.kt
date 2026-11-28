@@ -36,15 +36,15 @@ const val DAY_SECOND_BACK_TAG = "day-second-back"
 
 /**
  * A filled day's second, playing in a loop with its sound in a polaroid signed by its [author]: the clip kept on this
- * phone, whoever filled the day. [onOtherVideo] replaces it with a video picked here. [player] plays the clip, sized
- * to the space it is given.
+ * phone, whoever filled the day. [onOtherVideo] replaces it with a video picked here; null (a closed journal, only
+ * read) shows no such button. [player] plays the clip, sized to the space it is given.
  */
 @Composable
 fun DaySecondScreen(
     date: LocalDate,
     author: String,
     video: VideoInfo,
-    onOtherVideo: () -> Unit,
+    onOtherVideo: (() -> Unit)?,
     onBack: () -> Unit,
     player: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
@@ -80,10 +80,12 @@ fun DaySecondScreen(
                 }
             }
         }
-        SecondaryButton(
-            text = stringResource(R.string.second_cancel),
-            onClick = onOtherVideo,
-            modifier = Modifier.fillMaxWidth().testTag(DAY_SECOND_OTHER_VIDEO_TAG),
-        )
+        if (onOtherVideo != null) {
+            SecondaryButton(
+                text = stringResource(R.string.second_cancel),
+                onClick = onOtherVideo,
+                modifier = Modifier.fillMaxWidth().testTag(DAY_SECOND_OTHER_VIDEO_TAG),
+            )
+        }
     }
 }
