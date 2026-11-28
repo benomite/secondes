@@ -59,6 +59,21 @@ class DayPicksTest {
     }
 
     @Test
+    fun aDaySentFromHereKeepsTheThumbnailOfTheSecondItWasCutFrom() {
+        val days = DayPicks()
+        days.open(day, uri, video)
+        days.confirm(SecondWindow(4_000), thumb)
+
+        val sent = JournalDay(
+            day,
+            SharedClip("file:/seconds/2026-03-04%20L%C3%A9a.mp4", SecondWindow(0, 1_000)),
+            "Léa",
+            source = SharedClip(uri, SecondWindow(4_000)),
+        )
+        assertSame(thumb, journalClips(listOf(sent), days.picks).single().thumbnail)
+    }
+
+    @Test
     fun aFilledDayReopensOnItsSecondAndTakesAnotherOne() {
         val days = DayPicks()
         days.open(day, uri, video)

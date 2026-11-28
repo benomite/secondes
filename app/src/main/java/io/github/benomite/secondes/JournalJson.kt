@@ -8,36 +8,87 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-/** A day as JSON: `{"date", "author", "clip": {"videoUri", "startMs", "endMs"}}`, plus `pending` when [withPending]. */
+/**
+ * A day as JSON: `{"date", "author", "clip": {"videoUri", "startMs", "endMs"}}`, plus, when [withPending], `pending`
+ * and the `source` the second was cut from (as a clip): those two are this phone's only.
+ */
 fun encodeDay(day: JournalDay, withPending: Boolean = false): JSONObject = JSONObject()
+    .put("date", day.date.toString())
+    .put("author", day.author)
+    .put("clip", encodeClip(day.clip))
+    .apply {
+        if (withPending) {
+            put("pending", day.pending)
+            day.source?.let { put("source", encodeClip(it)) }
+        }
+    }
+
+private fun encodeClip(clip: SharedClip): JSONObject = JSONObject()
+    .put("videoUri", clip.videoUri)
+    .put("startMs", clip.window.startMs)
+    .put("endMs", clip.window.endMs)
+
+/** The day held by [json], or null when it lacks its date, its author or its clip: a day is never kept half-written. */
+fun decodeDay(json: JSONObject): JournalDay? {
+    val date = dateOf(json) ?: return null
+    val author = authorOf(json) ?: return null
+    val clip = json.optJSONObject("clip")?.let(::decodeClip) ?: return null
+    val source = json.optJSONObject("source")?.let(::decodeClip)
+    return JournalDay(date, clip, author, json.optBoolean("pending", false), source)
+}
+
+private fun dateOf(json: JSONObject): LocalDate? = try {
+    LocalDate.parse(json.optString("date"))
+} catch (e: DateTimeParseException) {
+    null
+}
+
+private fun authorOf(json: JSONObject): String? = json.optString("author").takeIf { it.isNotBlank() }
+
+private fun decodeClip(clip: JSONObject): SharedClip? {
+    val videoUri = clip.optString("videoUri").takeIf { it.isNotBlank() } ?: return null
+    return windowOf(clip)?.let { SharedClip(videoUri, it) }
+}
+
+private fun windowOf(clip: JSONObject): SecondWindow? {
+    if (!clip.has("startMs") || !clip.has("endMs")) return null
+    return try {
+        SecondWindow(clip.getLong("startMs"), clip.getLong("endMs"))
+    } catch (e: JSONException) {
+        null
+    }
+}
+
+/**
+ * A day as a file of the family's Drive folder holds it, pointing to its clip there: the [name] of the second's own
+ * .mp4 file, next to the day's file, its Drive [id] when known, and the [window] the day plays of it (the whole file).
+ */
+data class FolderDay(val date: LocalDate, val author: String, val name: String, val id: String?, val window: SecondWindow)
+
+/** [day] as the folder keeps it: `{"date", "author", "clip": {"file", "fileId", "startMs", "endMs"}}`. */
+fun encodeFolderDay(day: FolderDay): JSONObject = JSONObject()
     .put("date", day.date.toString())
     .put("author", day.author)
     .put(
         "clip",
         JSONObject()
-            .put("videoUri", day.clip.videoUri)
-            .put("startMs", day.clip.window.startMs)
-            .put("endMs", day.clip.window.endMs),
+            .put("file", day.name)
+            .apply { day.id?.let { put("fileId", it) } }
+            .put("startMs", day.window.startMs)
+            .put("endMs", day.window.endMs),
     )
-    .apply { if (withPending) put("pending", day.pending) }
 
-/** The day held by [json], or null when it lacks its date, its author or its clip: a day is never kept half-written. */
-fun decodeDay(json: JSONObject): JournalDay? {
-    val date = try {
-        LocalDate.parse(json.optString("date"))
-    } catch (e: DateTimeParseException) {
-        return null
-    }
-    val author = json.optString("author").takeIf { it.isNotBlank() } ?: return null
+/**
+ * The day held by a file of the folder, pointing to its clip file; null when it is not a whole day, or when it points
+ * to no clip file, as a day written before the seconds were sent to the folder (read by [decodeDay]) does.
+ */
+fun decodeFolderDay(json: JSONObject): FolderDay? {
+    val date = dateOf(json) ?: return null
+    val author = authorOf(json) ?: return null
     val clip = json.optJSONObject("clip") ?: return null
-    val videoUri = clip.optString("videoUri").takeIf { it.isNotBlank() } ?: return null
-    if (!clip.has("startMs") || !clip.has("endMs")) return null
-    val window = try {
-        SecondWindow(clip.getLong("startMs"), clip.getLong("endMs"))
-    } catch (e: JSONException) {
-        return null
-    }
-    return JournalDay(date, SharedClip(videoUri, window), author, json.optBoolean("pending", false))
+    val name = clip.optString("file").takeIf { it.isNotBlank() } ?: return null
+    val window = windowOf(clip) ?: return null
+    return FolderDay(date, author, name, clip.optString("fileId").takeIf { it.isNotBlank() }, window)
 }
 
 /**
