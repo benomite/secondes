@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,18 +72,41 @@ class MainActivity : ComponentActivity() {
     // The day whose second plays, with what its clip on this phone is; null while none does.
     private var watching by mutableStateOf<Pair<JournalDay, VideoInfo>?>(null)
 
-    // Held by the activity, not the composition, so the notification's tap can close an open second picker.
-    private val days = DayPicks()
+    /**
+     * The journal open on the screen: its days, kept on the phone first, sent to its own Drive folder and brought from
+     * it outside the screen, and the seconds picked here for it. Held by the activity, not the composition, so the
+     * notification's tap can close an open second picker.
+     */
+    private class OpenJournal(val folderId: String, val sync: JournalSync, val days: DayPicks = DayPicks())
 
-    // The shared journal: kept on the phone first, sent to the family's Drive folder and brought from it outside the screen.
-    private lateinit var journal: JournalSync
+    private var open: OpenJournal? = null
     private val syncScope = MainScope()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
-    // The journal chosen on this phone (a Drive folder), and the Google access that creates, joins and checks it.
+    // The journals of this phone (each a Drive folder), and the Google access that creates, joins, renames and checks them.
     private lateinit var selection: JournalSelection
     private lateinit var google: GoogleAuthorization
     private val drive = DriveFolders()
+
+    /**
+     * The journal of [folderId], with its own days file and its own Drive folder: only its days and its members are
+     * shown. With no Google access granted without a screen, its days stay pending here.
+     */
+    private fun openJournal(folderId: String): OpenJournal = open?.takeIf { it.folderId == folderId }
+        ?: OpenJournal(
+            folderId,
+            JournalSync(
+                FileLocalJournal(journalDaysFile(filesDir, folderId)),
+                DriveRemoteJournal(
+                    folderId = { folderId },
+                    token = ::driveToken,
+                    // Each day's second goes with it, cut here into a file of its own, and comes back as that file.
+                    // Each journal keeps its seconds apart: two journals may hold a day of the same date and member.
+                    secondsDir = File(secondsDir(this), folderId),
+                    cutter = TransformerSecondCutter(applicationContext),
+                ),
+            ),
+        ).also { open = it }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,27 +114,22 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         selection = JournalSelection(JournalPrefs.of(this))
         google = GoogleAuthorization(this)
-        // The days go to, and come from, the folder chosen on this phone, read at each call: none chosen yet, or no
-        // Google access granted without a screen, and they stay pending here. Each day's second goes with it, cut
-        // here into a file of its own, and comes back as that file, kept in the app's files.
-        val prefs = JournalPrefs.of(this)
-        val remote = DriveRemoteJournal(
-            folderId = { prefs.stored()?.folderId },
-            token = ::driveToken,
-            secondsDir = secondsDir(this),
-            cutter = TransformerSecondCutter(applicationContext),
-        )
-        journal = JournalSync(FileLocalJournal(File(filesDir, JOURNAL_FILE)), remote)
         BehindReminderWorker.schedule(this)
         setContent {
             SecondesTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    // A phone with a stored journal opens it directly; otherwise it signs in, then creates or joins one.
+                    // A phone with a journal opens the one it showed last; otherwise it signs in, then creates or joins one.
                     when (val start = selection.screen) {
                         is JournalScreen.Open -> {
-                            // Opening the journal checks that its folder can still be opened; a lost one says so.
-                            LaunchedEffect(start.journal) { checkAccess(start.journal) }
-                            JournalHome()
+                            val shown = remember(start.journal.folderId) { openJournal(start.journal.folderId) }
+                            // Opening a journal brings its days and checks that its folder can still be opened, and
+                            // its name in Drive; a lost one says so.
+                            LaunchedEffect(start.journal.folderId) {
+                                syncScope.launch { shown.sync.syncOnOpen() }
+                                checkAccess(start.journal)
+                            }
+                            // Each journal's screen starts afresh: nothing of another journal's shows on it.
+                            key(start.journal.folderId) { JournalHome(start.journal, shown) }
                         }
                         else -> JournalStart(start)
                     }
@@ -119,9 +138,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The journal: its calendar, the second picker, the import, the settings and the film of the year. */
+    /** A journal: its calendar, the second picker, the import, the settings, the film, and the way to the others. */
     @Composable
-    private fun JournalHome() {
+    private fun JournalHome(stored: StoredJournal, shown: OpenJournal) {
+                    val journal = shown.sync
+                    val days = shown.days
                     val safeArea = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
                     // The reminder is on by default, so the notification permission is asked at launch.
                     val reminderOn = remember { ReminderPrefs.of(this@MainActivity).settings()?.enabled == true }
@@ -151,6 +172,8 @@ class MainActivity : ComponentActivity() {
 
                     // Opens the second picker on a day once the video is read; a photo or an unreadable video opens nothing and says so.
                     fun pickSecond(date: LocalDate, videoUri: String) {
+                        // A closed journal takes no more days.
+                        if (stored.closed) return
                         scope.launch {
                             val uri = Uri.parse(videoUri)
                             val notAVideo = withContext(Dispatchers.IO) { isNotAVideo(mimeTypeOf(this@MainActivity, uri)) }
@@ -178,6 +201,7 @@ class MainActivity : ComponentActivity() {
 
                     // Picks a video for a day, empty or filled by anyone; a member with no name yet types it first.
                     fun fillDay(date: LocalDate) {
+                        if (stored.closed) return
                         if (MemberPrefs.of(this@MainActivity).name() == null) {
                             showSettings = true
                             return
@@ -190,25 +214,41 @@ class MainActivity : ComponentActivity() {
                     // A day of this member's whose video is still on this phone reopens it, on its second, to choose
                     // another one. Any other day plays its second, from its clip kept on this phone, whoever filled it.
                     // A day whose clip cannot be read here (filled on another phone before the seconds were sent to
-                    // the folder) is replaced by a video picked here.
-                    fun openDay(day: JournalDay) {
+                    // the folder) is replaced by a video picked here. In a closed journal, every readable day plays
+                    // and nothing picks a video (see [dayTap]).
+                    fun openDay(day: JournalDay, closed: Boolean) {
                         val own = day.author == MemberPrefs.of(this@MainActivity).name()
                         scope.launch {
-                            val source = (day.source ?: day.clip).takeIf { own }
-                            if (source != null && withContext(Dispatchers.IO) { isReadable(this@MainActivity, source.videoUri) }) {
-                                pickSecond(day.date, source.videoUri)
+                            val source = (day.source ?: day.clip).takeIf { own && !closed }
+                            val ownReadable = source != null &&
+                                withContext(Dispatchers.IO) { isReadable(this@MainActivity, source.videoUri) }
+                            val video = if (ownReadable) {
+                                null
                             } else {
-                                val video = withContext(Dispatchers.IO) { readVideoInfo(this@MainActivity, Uri.parse(day.clip.videoUri)) }
-                                if (video != null) watching = day to video else fillDay(day.date)
+                                withContext(Dispatchers.IO) { readVideoInfo(this@MainActivity, Uri.parse(day.clip.videoUri)) }
+                            }
+                            when (dayTap(filled = true, closed, importing = false, ownReadable, video != null)) {
+                                DayTap.RESELECT -> pickSecond(day.date, source!!.videoUri)
+                                DayTap.WATCH -> watching = day to video!!
+                                DayTap.FILL -> fillDay(day.date)
+                                DayTap.NOTHING -> message = R.string.video_unreadable
                             }
                         }
                     }
 
                     val picking = days.picking
-                    val watched = watching
+                    // Only a day of this journal plays here: one left playing in another journal does not show.
+                    val watched = watching?.takeIf { (day, _) -> journalDays[day.date] == day }
                     val importing = days.importing
                     if (showExport) {
-                        ExportRoute(days = journalDays.values, today = today, onBack = { showExport = false }, modifier = safeArea)
+                        // The film of this journal, at any time, a closed one's too.
+                        ExportRoute(
+                            days = journalDays.values,
+                            today = today,
+                            onBack = { showExport = false },
+                            modifier = safeArea,
+                            journalName = stored.name,
+                        )
                     } else if (showSettings) {
                         // The days picked so far are held by the activity, so a visit to the settings keeps them.
                         ReminderSettingsScreen(onBack = { showSettings = false }, modifier = safeArea)
@@ -258,10 +298,15 @@ class MainActivity : ComponentActivity() {
                             date = day.date,
                             author = day.author,
                             video = video,
-                            // Another video for the day: the video chooser opens on it, as for an empty day.
-                            onOtherVideo = {
-                                watching = null
-                                fillDay(day.date)
+                            // Another video for the day: the video chooser opens on it, as for an empty day; not in a
+                            // closed journal, whose days are only read.
+                            onOtherVideo = if (stored.closed) {
+                                null
+                            } else {
+                                {
+                                    watching = null
+                                    fillDay(day.date)
+                                }
                             },
                             onBack = { watching = null },
                             player = { modifier -> LoopingSecondPlayer(day.clip.videoUri, day.clip.window, true, modifier) },
@@ -274,15 +319,21 @@ class MainActivity : ComponentActivity() {
                         JournalCalendarScreen(
                             clips = days.clips(journalDays.values, MemberPrefs.of(this@MainActivity).name().orEmpty()),
                             today = today,
-                            // Not during an import preview: the days are being chosen there.
+                            journalName = stored.name,
+                            // Not during an import preview: the days are being chosen there. A closed journal stays
+                            // readable: its filled days play, but it takes no more days.
                             onPlay = { clip ->
+                                val day = journalDays[clip.date]
                                 if (importing == null) {
-                                    val day = journalDays[clip.date]
-                                    if (day != null) openDay(day) else fillDay(clip.date)
+                                    if (day != null) {
+                                        openDay(day, stored.closed)
+                                    } else if (!stored.closed) {
+                                        fillDay(clip.date)
+                                    }
                                 }
                             },
                             // An empty day takes the single video picked for it, as the user's explicit choice.
-                            onFill = { if (importing == null) fillDay(it) },
+                            onFill = { if (dayTap(false, stored.closed, importing != null, false, false) == DayTap.FILL) fillDay(it) },
                             previewDays = importing?.byDay?.keys.orEmpty(),
                             modifier = safeArea.padding(horizontal = 16.dp),
                             top = {
@@ -329,6 +380,8 @@ class MainActivity : ComponentActivity() {
                                         onFilm = { showExport = true },
                                         onSettings = { showSettings = true },
                                         importEnabled = !readingImport,
+                                        onJournals = selection::showList,
+                                        closed = stored.closed,
                                     )
                                 }
                             },
@@ -337,43 +390,79 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Before the journal: sign-in, then create or join one; after a creation, how to share it; and when the stored
-     * journal's folder is lost, saying so. Each Drive action asks Google for the drive.file access first.
+     * Around the journals: sign-in, then create (named, in a place of the user's Drive) or join one; after a creation,
+     * how to share it; the journals of the phone, to open, rename, close, reopen or remove; and when a journal's
+     * folder is lost, saying so. Each Drive action asks Google for the drive.file access first.
      */
     @Composable
     private fun JournalStart(start: JournalScreen) {
         val scope = rememberCoroutineScope()
         var busy by remember { mutableStateOf(false) }
         var message by remember { mutableStateOf<Int?>(null) }
-        var pickerToken by remember { mutableStateOf<String?>(null) }
+        // The Drive picker, open to join a journal or to choose where a new one goes, with its access token.
+        var picker by remember { mutableStateOf<Pair<StartAction, String>?>(null) }
         var waitingConsent by rememberSaveable { mutableStateOf<StartAction?>(null) }
+        // The journal being created: its name, and the Drive folder it goes in (the root of My Drive while none).
+        var newName by rememberSaveable { mutableStateOf("") }
+        var placeId by rememberSaveable { mutableStateOf<String?>(null) }
+        var placeName by rememberSaveable { mutableStateOf<String?>(null) }
+        // The journal being renamed, and its new name, while Google's access is asked.
+        var renaming by remember { mutableStateOf<Pair<StoredJournal, String>?>(null) }
 
         // Runs [action] once Google granted the access.
         fun run(action: StartAction, token: String) {
             when (action) {
                 StartAction.SIGN_IN -> selection.signedIn()
                 StartAction.CREATE -> scope.launch {
+                    val name = newName.trim()
                     busy = true
+                    // The folder carries the journal's name, in the place the user chose.
                     val folderId = try {
-                        withContext(Dispatchers.IO) { drive.create(token, JOURNAL_FOLDER_NAME) }
+                        withContext(Dispatchers.IO) { drive.create(token, name, placeId) }
                     } catch (e: IOException) {
                         null
                     }
                     busy = false
                     message = when {
                         folderId == null -> R.string.journal_create_failed
-                        !selection.created(folderId, JOURNAL_FOLDER_NAME) -> R.string.journal_not_saved
+                        !selection.created(folderId, name) -> R.string.journal_not_saved
                         else -> null
                     }
-                    // The days filled before the folder existed go to it now.
-                    if (message == null) syncScope.launch { journal.syncOnOpen() }
+                    if (folderId != null && message == null) {
+                        newName = ""
+                        placeId = null
+                        placeName = null
+                        // The days kept from before a phone held several journals go to it now, if it is the first.
+                        val created = openJournal(folderId)
+                        syncScope.launch { created.sync.syncOnOpen() }
+                    }
                 }
-                StartAction.JOIN ->
+                StartAction.JOIN, StartAction.PICK_PLACE ->
                     if (!GoogleCloud.pickerSetUp) {
                         message = R.string.picker_not_set_up
                     } else {
-                        pickerToken = token
+                        picker = action to token
                     }
+                StartAction.RENAME -> {
+                    val (journal, name) = renaming ?: return
+                    renaming = null
+                    scope.launch {
+                        busy = true
+                        // The Drive folder takes the new name first: the other members see it at their next sync.
+                        val renamed = try {
+                            withContext(Dispatchers.IO) { drive.rename(token, journal.folderId, name) }
+                            true
+                        } catch (e: IOException) {
+                            false
+                        }
+                        busy = false
+                        message = when {
+                            !renamed -> R.string.rename_failed
+                            !selection.renamed(journal.folderId, name) -> R.string.journals_not_saved
+                            else -> null
+                        }
+                    }
+                }
             }
         }
 
@@ -402,24 +491,34 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val token = pickerToken
-        if (token != null) {
+        val picking = picker
+        if (picking != null) {
+            val (purpose, token) = picking
             DrivePickerScreen(token, GoogleCloud.PICKER_API_KEY, GoogleCloud.PROJECT_NUMBER) { answer ->
-                pickerToken = null
+                picker = null
                 message = when (answer) {
-                    is PickerAnswer.Picked ->
-                        if (selection.joined(answer.folderId, answer.name.ifBlank { answer.folderId })) {
-                            // The family's days come in as soon as the folder is joined, and this phone's go out.
-                            syncScope.launch { journal.syncOnOpen() }
-                            null
-                        } else {
-                            R.string.journal_not_saved
-                        }
+                    // The folder picked is where the new journal's folder goes.
+                    is PickerAnswer.Picked -> if (purpose == StartAction.PICK_PLACE) {
+                        placeId = answer.folderId
+                        placeName = answer.name.ifBlank { answer.folderId }
+                        null
+                    } else if (selection.joined(answer.folderId, answer.name.ifBlank { answer.folderId })) {
+                        // The family's days come in as soon as the folder is joined, and this phone's go out.
+                        null
+                    } else {
+                        R.string.journal_not_saved
+                    }
                     PickerAnswer.Cancelled -> null
                     PickerAnswer.Failed -> R.string.picker_failed
                 }
             }
             return
+        }
+
+        // Moves to another screen, leaving the message of this one behind.
+        fun go(move: () -> Unit) {
+            message = null
+            move()
         }
         when (start) {
             JournalScreen.SignIn, JournalScreen.Choose -> WelcomeScreen(
@@ -427,8 +526,44 @@ class MainActivity : ComponentActivity() {
                 busy = busy,
                 message = message,
                 onSignIn = { authorizeThen(StartAction.SIGN_IN) },
-                onCreate = { authorizeThen(StartAction.CREATE) },
+                onCreate = { go(selection::startCreating) },
                 onJoin = { authorizeThen(StartAction.JOIN) },
+            )
+            JournalScreen.Create -> CreateJournalScreen(
+                name = newName,
+                onNameChange = { newName = it },
+                placeName = placeName,
+                busy = busy,
+                message = message,
+                onChoosePlace = { authorizeThen(StartAction.PICK_PLACE) },
+                onCreate = { if (newName.isNotBlank()) authorizeThen(StartAction.CREATE) },
+                onBack = { go(selection::back) },
+            )
+            JournalScreen.Journals -> JournalListScreen(
+                journals = selection.journals,
+                shown = open?.folderId,
+                busy = busy,
+                message = message,
+                onOpen = { if (!selection.open(it.folderId)) message = R.string.journals_not_saved },
+                onRename = { journal, name ->
+                    renaming = journal to name
+                    authorizeThen(StartAction.RENAME)
+                },
+                onSetClosed = { journal, closed ->
+                    message = if (selection.setClosed(journal.folderId, closed)) null else R.string.journals_not_saved
+                },
+                // Forgotten on this phone only: no Drive call, the folder and every member's days stay.
+                onRemove = { journal ->
+                    if (selection.removed(journal.folderId)) {
+                        message = null
+                        if (open?.folderId == journal.folderId) open = null
+                    } else {
+                        message = R.string.journals_not_saved
+                    }
+                },
+                onCreate = { go(selection::startCreating) },
+                onJoin = { authorizeThen(StartAction.JOIN) },
+                onBack = { go(selection::back) },
             )
             is JournalScreen.Share -> ShareJournalScreen(
                 journal = start.journal,
@@ -440,7 +575,8 @@ class MainActivity : ComponentActivity() {
                 busy = busy,
                 message = message,
                 onJoin = { authorizeThen(StartAction.JOIN) },
-                onCreate = { authorizeThen(StartAction.CREATE) },
+                onCreate = { go(selection::startCreating) },
+                onJournals = { go(selection::showList) },
             )
             is JournalScreen.Open -> Unit
         }
@@ -452,9 +588,12 @@ class MainActivity : ComponentActivity() {
      */
     private suspend fun checkAccess(journal: StoredJournal) {
         val authorization = google.authorize() as? DriveAuthorization.Granted ?: return
-        val access = withContext(Dispatchers.IO) { drive.access(authorization.accessToken, journal.folderId) }
-        selection.accessChecked(journal, access)
+        val state = withContext(Dispatchers.IO) { drive.state(authorization.accessToken, journal.folderId) }
+        selection.accessChecked(journal, state)
     }
+
+    /** The journal shown, if one is: its days and the seconds picked for it. */
+    private fun shownJournal(): OpenJournal? = (selection.screen as? JournalScreen.Open)?.let { openJournal(it.journal.folderId) }
 
     /**
      * The Drive access token for the journal's sync, called off the main thread. Only an access Google grants
@@ -477,12 +616,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Opening the app sends the days filled offline to the family's Drive folder, then brings the other members' days.
-        syncScope.launch { journal.syncOnOpen() }
+        // Opening the app sends the days filled offline to the journal's Drive folder, then brings the other members'
+        // days, and its name as Drive has it now, renamed by any member.
+        (selection.screen as? JournalScreen.Open)?.journal?.let { stored ->
+            val shown = openJournal(stored.folderId)
+            syncScope.launch {
+                shown.sync.syncOnOpen()
+                checkAccess(stored)
+            }
+        }
         // While the app is open, the network coming back sends the days filled offline.
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                syncScope.launch { journal.pushPending() }
+                syncScope.launch { open?.sync?.pushPending() }
             }
         }
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(callback)
@@ -519,21 +665,21 @@ class MainActivity : ComponentActivity() {
             showSettings = false
             showExport = false
             watching = null
-            days.cancel()
+            shownJournal()?.days?.cancel()
         }
     }
 
     companion object {
         /** The action of the falling-behind notification's tap: it opens the calendar screen. */
         const val ACTION_OPEN_CALENDAR = "io.github.benomite.secondes.OPEN_CALENDAR"
-
-        /** The file, in the app's private files, where the journal's days are kept. */
-        const val JOURNAL_FILE = "journal.json"
     }
 }
 
-/** What the user asked for before the journal, waiting for Google's access: sign in, create or join a journal. */
-private enum class StartAction { SIGN_IN, CREATE, JOIN }
+/**
+ * What the user asked for around the journals, waiting for Google's access: sign in, create a journal, choose where
+ * its folder goes, join one, or rename one.
+ */
+private enum class StartAction { SIGN_IN, CREATE, PICK_PLACE, JOIN, RENAME }
 
 /** Asks for the notification permission (Android 13 and later) whenever [reminderOn] becomes true. */
 @Composable

@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="export_open">Le film de l\'année</string>
-    <string name="export_title">Le film de l\'année</string>
+    <string name="export_open">Faire le film</string>
+    <string name="export_title">Le film</string>
+    <string name="export_span_all">Tous les jours</string>
+    <string name="export_span_dates">%1$s – %2$s</string>
+    <string name="export_choose_dates">Choisir les dates…</string>
+    <string name="export_dates_confirm">OK</string>
     <string name="export_seconds_length">secondes, soit %1$s</string>
     <string name="export_member_share">%1$s · %2$d s</string>
     <string name="export_date_overlay">Afficher la date</string>
@@ -11,8 +15,8 @@
     <string name="export_running_day">jour %1$d / %2$d</string>
     <string name="export_left_out">%1$d jour(s) rempli(s) sur un autre téléphone n\'ont pas pu être lus ici et ne sont pas dans le film.</string>
     <string name="export_failed">L\'export a échoué : %1$s</string>
-    <string name="export_none_readable">Aucun des %1$d jour(s) de cette année ne peut être lu sur ce téléphone.</string>
-    <string name="export_nothing">Aucun jour de %1$d n\'a encore d\'extrait.</string>
+    <string name="export_none_readable">Aucun des %1$d jour(s) de ces dates ne peut être lu sur ce téléphone.</string>
+    <string name="export_nothing">Aucun jour de ces dates n\'a encore d\'extrait.</string>
     <string name="export_save">Enregistrer dans la galerie</string>
     <string name="export_share">Partager</string>
     <string name="export_drive">Envoyer sur Drive</string>

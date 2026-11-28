@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="export_open">The film of the year</string>
-    <string name="export_title">The film of the year</string>
+    <string name="export_open">Make the film</string>
+    <string name="export_title">The film</string>
+    <string name="export_span_all">All the days</string>
+    <string name="export_span_dates">%1$s – %2$s</string>
+    <string name="export_choose_dates">Choose dates…</string>
+    <string name="export_dates_confirm">OK</string>
     <string name="export_seconds_length">seconds, that is %1$s</string>
     <string name="export_member_share">%1$s · %2$d s</string>
     <string name="export_date_overlay">Show the date</string>
@@ -11,8 +15,8 @@
     <string name="export_running_day">day %1$d / %2$d</string>
     <string name="export_left_out">%1$d day(s) filled on another phone could not be read here and are not in the film.</string>
     <string name="export_failed">Export failed: %1$s</string>
-    <string name="export_none_readable">None of the %1$d day(s) of this year can be read on this phone.</string>
-    <string name="export_nothing">No day of %1$d has a clip yet.</string>
+    <string name="export_none_readable">None of the %1$d day(s) of these dates can be read on this phone.</string>
+    <string name="export_nothing">No day of these dates has a clip yet.</string>
     <string name="export_save">Save to the gallery</string>
     <string name="export_share">Share</string>
     <string name="export_drive">Send to Drive</string>

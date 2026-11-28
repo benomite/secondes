@@ -23,6 +23,34 @@ class JournalCalendarTest {
     private val nov16 = LocalDate.of(2026, 11, 16)
 
     @Test
+    fun theCalendarRunsOnAcrossTheNewYearFromTheFirstFilledDay() {
+        // Started in November 2026; on 1 January 2027 nothing starts again: every day since the start is to fill.
+        val clips = listOf(clip(LocalDate.of(2026, 11, 20)), clip(LocalDate.of(2026, 12, 31)))
+        val newYear = LocalDate.of(2027, 1, 1)
+
+        val january2027 = calendarMonth(YearMonth.of(2027, 1), clips, newYear)
+        assertEquals(DayState.TODAY, january2027.days.first().state)
+        assertEquals(1, daysToFill(YearMonth.of(2027, 1), clips, newYear))
+        // December keeps its days to fill, before and after the new year.
+        assertEquals(daysToFill(YearMonth.of(2026, 12), clips, LocalDate.of(2026, 12, 31)), daysToFill(YearMonth.of(2026, 12), clips, newYear))
+        assertEquals(LocalDate.of(2026, 11, 20), journalStart(clips.map { it.date }, LocalDate.of(2027, 3, 1)))
+
+        // Two months on, January's empty days are to fill, none of them before the start.
+        val later = LocalDate.of(2027, 3, 1)
+        val january = calendarMonth(YearMonth.of(2027, 1), clips, later)
+        assertTrue(january.days.all { it.state == DayState.TO_FILL })
+        assertEquals(31, daysToFill(YearMonth.of(2027, 1), clips, later))
+    }
+
+    @Test
+    fun theReminderCountsTheEmptyDaysAcrossTheNewYearWithNoBreak() {
+        // Filled on 25 December only: on 5 January, 26 December to 4 January are missed, ten days over two years.
+        val filled = setOf(LocalDate.of(2026, 12, 25))
+        val due = behindReminderDue(ReminderSettings(), filled, LocalDate.of(2027, 1, 5), lastSentAt = null, now = java.time.Instant.EPOCH)
+        assertEquals(10, due)
+    }
+
+    @Test
     fun aMonthHasItsDays() {
         assertEquals(28, calendarMonth(YearMonth.of(2026, 2), emptyList(), nov16).days.size)
         assertEquals(30, calendarMonth(YearMonth.of(2026, 11), emptyList(), nov16).days.size)

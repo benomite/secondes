@@ -22,12 +22,13 @@ class FrenchStringsTest {
     fun aFrenchPhoneGetsFrenchScreensAndNotification() {
         val fr = inLanguage(Locale.FRENCH)
         assertEquals("Choisir la seconde", fr.getString(R.string.second_title))
-        assertEquals("Notre année 2026", fr.getString(R.string.calendar_year, 2026))
+        assertEquals("Vacances · 2026", fr.getString(R.string.calendar_journal, "Vacances", 2026))
         assertEquals("Importer des vidéos", fr.getString(R.string.import_videos))
-        assertEquals("Le film de l'année", fr.getString(R.string.export_open))
+        assertEquals("Faire le film", fr.getString(R.string.export_open))
         assertEquals("Ton journal prend du retard", fr.getString(R.string.behind_title))
         assertEquals("4 jours manquent", fr.resources.getQuantityString(R.plurals.behind_text, 4, 4))
-        assertEquals("Le film de l'année", fr.getString(R.string.export_title))
+        assertEquals("Le film", fr.getString(R.string.export_title))
+        assertEquals("Tes journaux", fr.getString(R.string.journals_title))
         assertEquals("0,5 s", fr.getString(R.string.second_value, 0.5))
     }
 

@@ -1,6 +1,6 @@
 # secondes
 
-secondes is an open source, serverless Android app that builds a shared video diary — one second per day, vertical — and exports the film of the year. One second a day, shared.
+secondes is an open source, serverless Android app that builds a shared video diary — one second per day, vertical — and makes its film, from all the days or a span you choose. One second a day, shared.
 
 ## Install
 
@@ -18,7 +18,7 @@ The official build is published by the chef (the repository owner) under their o
 
 The shared journal is a folder in the Google Drive of one member of the family. secondes has no server: the app only reads and writes that folder, with the `drive.file` access (the files it created or that you picked, nothing else of your Drive).
 
-1. **One member creates the journal.** Open the app, tap *Sign in with Google*, then *Create a journal*. The app creates a folder named `secondes` in your Drive.
+1. **One member creates the journal.** Open the app, tap *Sign in with Google*, then *Create a journal*. Type the journal's name and choose where its folder goes in your Drive: the app creates a folder with that name there. A phone can hold several journals; each one is its own folder.
 2. **Share the folder.** On the next screen, tap *Open the folder in Drive* and share the folder with the Google account of each other member, as **editor**.
 3. **Each other member joins.** On their own phone, open the app, tap *Sign in with Google*, then *Join a journal*, and pick the shared folder in Google's picker.
 4. **Each member types their name** in the settings: the days they fill are signed with it.
