@@ -77,7 +77,12 @@ class JournalListScreenTest {
         assertEquals(family, opened)
     }
 
+    /**
+     * On a 320 dp wide screen: on a wider one, Robolectric measures a wrapped dialog window at 320 dp, then at the
+     * screen's width, on every pass, and a text field in it lays its text out again each time, so it never gets idle.
+     */
     @Test
+    @Config(qualifiers = "w320dp-h891dp")
     fun aJournalIsRenamedClosedReopenedOrRemovedFromTheList() {
         val done = mutableListOf<String>()
         rule.setContent {
