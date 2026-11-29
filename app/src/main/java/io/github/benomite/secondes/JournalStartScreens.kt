@@ -324,7 +324,7 @@ fun JournalListScreen(
                         onValueChange = { name = it },
                         singleLine = true,
                         isError = name.isBlank(),
-                        modifier = Modifier.testTag(RENAME_FIELD_TAG),
+                        modifier = Modifier.fillMaxWidth().testTag(RENAME_FIELD_TAG),
                     )
                     Text(stringResource(R.string.rename_hint), style = MaterialTheme.typography.bodySmall)
                 }
